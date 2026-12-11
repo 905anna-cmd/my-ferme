@@ -1,48 +1,269 @@
-import React,{useMemo,useState} from 'react';
-import {CROPS,ANIMALS,animalLimit,plotsForLevel,xpForNextLevel} from './catalog';
+import { useEffect, useMemo, useState } from "react";
+import { supabase, supabaseConfigured } from "./supabase";
 
-const initial = {level:1,xp:0,coins:250,inventory:{},animals:{chicken:0,cow:0,sheep:0,goat:0},plots:Array.from({length:6},(_,i)=>({id:i,crop:null,readyAt:null}))};
-export default function App(){
- const [farm,setFarm]=useState(initial); const [tab,setTab]=useState('crops'); const [notice,setNotice]=useState('Добро пожаловать на ферму!');
- const [now,setNow]=useState(Date.now());
- React.useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),500);return()=>clearInterval(t)},[]);
- const unlockedCrops=CROPS.filter(x=>x.requiredLevel<=farm.level);
- const lockedCrops=CROPS.filter(x=>x.requiredLevel>farm.level);
- const unlockedAnimals=ANIMALS.filter(x=>x.requiredLevel<=farm.level);
- const lockedAnimals=ANIMALS.filter(x=>x.requiredLevel>farm.level);
- const nextXP=xpForNextLevel(farm.level);
- function update(fn){setFarm(f=>fn({...f}));}
- function addXP(amount){
-   setFarm(f=>{let n={...f,xp:f.xp+amount}; let leveled=false;
-     while(n.xp>=xpForNextLevel(n.level)){n.xp-=xpForNextLevel(n.level);n.level++;leveled=true;}
-     if(leveled)setNotice(`Поздравляем! Открыт ${n.level} уровень! Новые возможности доступны.`);
-     return n;
-   });
- }
- function buyCrop(c){if(farm.coins<c.seedPrice){setNotice('Не хватает монет на семена.');return;}
-   setFarm(f=>({...f,coins:f.coins-c.seedPrice}));setNotice(`Куплены семена: ${c.name}. Выбери свободную грядку.`);
-   setPending(c);
- }
- const [pending,setPending]=useState(null);
- function plant(plotId){if(!pending)return;setFarm(f=>({...f,plots:f.plots.map(p=>p.id===plotId?{...p,crop:pending.id,readyAt:Date.now()+pending.growSeconds*1000}:p)}));setNotice(`${pending.name} посажена!`);setPending(null);}
- function harvest(p){const c=CROPS.find(x=>x.id===p.crop);if(!c||!p.readyAt||now<p.readyAt)return;
-   setFarm(f=>({...f,coins:f.coins+c.sellPrice*c.yield,plots:f.plots.map(x=>x.id===p.id?{...x,crop:null,readyAt:null}:x)}));addXP(15);setNotice(`Урожай собран: +${c.sellPrice*c.yield} монет и 15 опыта.`);
- }
- function buyAnimal(a){const count=farm.animals[a.id]||0,limit=animalLimit(a.id,farm.level);
-   if(count>=limit){setNotice(`Лимит: ${limit}. Повышай уровень, чтобы расширить хлев.`);return;}
-   if(farm.coins<a.price){setNotice('Не хватает монет.');return;}
-   setFarm(f=>({...f,coins:f.coins-a.price,animals:{...f.animals,[a.id]:(f.animals[a.id]||0)+1}}));addXP(10);setNotice(`${a.name} куплена!`);
- }
- function expand(){const cost=100+Math.max(0,farm.plots.length-6)*35;if(farm.plots.length>=plotsForLevel(farm.level)){setNotice('На этом уровне достигнут лимит грядок. Повышай уровень.');return;}if(farm.coins<cost){setNotice(`Расширение стоит ${cost} монет.`);return;}setFarm(f=>({...f,coins:f.coins-cost,plots:[...f.plots,{id:Math.max(...f.plots.map(p=>p.id))+1,crop:null,readyAt:null}]}));setNotice('Добавлена новая грядка!');}
- const pct=Math.min(100,farm.xp/nextXP*100);
- return <main className="shell">
-  <header><div><div className="eyebrow">СВОЯ ЗЕМЛЯ · СВОИ ПРАВИЛА</div><h1>🌻 Моя ферма</h1><p>Расти, собирай урожай и развивай хозяйство</p></div><div className="wallet">🪙 <b>{farm.coins}</b><small>монет</small></div></header>
-  <section className="level panel"><div className="leveltop"><div><span className="muted">ТЕКУЩИЙ УРОВЕНЬ</span><h2>Уровень {farm.level}</h2></div><div className="xp">{farm.xp} / {nextXP} XP</div></div><div className="bar"><i style={{width:pct+'%'}}/></div><div className="levelnotes"><span>🌱 Грядок: {farm.plots.length} / {plotsForLevel(farm.level)}</span><span>⭐ За сбор урожая +15 XP</span></div></section>
-  <div className="notice">💬 {notice}</div>
-  <nav><button className={tab==='crops'?'active':''} onClick={()=>setTab('crops')}>🌱 Семена</button><button className={tab==='animals'?'active':''} onClick={()=>setTab('animals')}>🐮 Животные</button><button className={tab==='farm'?'active':''} onClick={()=>setTab('farm')}>🚜 Моя ферма</button></nav>
-  {tab==='crops'&&<section className="panel"><div className="sectionhead"><div><h2>Магазин семян</h2><p>Купи семена, затем выбери свободную грядку.</p></div><span className="tag">{unlockedCrops.length} доступно</span></div><div className="cards">{unlockedCrops.map(c=><article className="item" key={c.id}><div className="emoji">{c.emoji}</div><h3>{c.name}</h3><p>{c.category}</p><div className="stats">⏱ {c.growSeconds} сек. · 📦 {c.yield} шт.</div><div className="price">🪙 {c.seedPrice}</div><button onClick={()=>buyCrop(c)}>Купить семена</button></article>)}</div>{lockedCrops.length>0&&<><h3 className="subhead">Откроются на следующих уровнях</h3><div className="lockedlist">{lockedCrops.map(c=><div key={c.id}>🔒 {c.emoji} {c.name}<span>Уровень {c.requiredLevel}</span></div>)}</div></>}</section>}
-  {tab==='animals'&&<section className="panel"><div className="sectionhead"><div><h2>Магазин животных</h2><p>Лимит животных растёт вместе с уровнем.</p></div></div><div className="cards">{unlockedAnimals.map(a=>{const count=farm.animals[a.id]||0,limit=animalLimit(a.id,farm.level);return <article className="item" key={a.id}><div className="emoji">{a.emoji}</div><h3>{a.name}</h3><p>Продукт: {a.product}</p><div className="stats">В хозяйстве: <b>{count} / {limit}</b></div><div className="price">🪙 {a.price}</div><button disabled={count>=limit} onClick={()=>buyAnimal(a)}>{count>=limit?'Лимит достигнут':'Купить'}</button></article>})}</div>{lockedAnimals.length>0&&<><h3 className="subhead">Новые животные впереди</h3><div className="lockedlist">{lockedAnimals.map(a=><div key={a.id}>🔒 {a.emoji} {a.name}<span>Уровень {a.requiredLevel}</span></div>)}</div></>}</section>}
-  {tab==='farm'&&<section className="panel"><div className="sectionhead"><div><h2>Мои грядки</h2><p>{pending?`Выбраны семена: ${pending.name}. Нажми на пустую грядку.`:'Посади культуры и собирай созревший урожай.'}</p></div><button className="secondary" onClick={expand}>＋ Грядка</button></div><div className="plots">{farm.plots.map(p=>{const c=CROPS.find(x=>x.id===p.crop);const ready=!!p.readyAt&&now>=p.readyAt;const left=p.readyAt?Math.max(0,Math.ceil((p.readyAt-now)/1000)):0;return <button key={p.id} className={'plot '+(p.crop?'planted':'')} onClick={()=>p.crop?harvest(p):plant(p.id)}>{!c?<><span>🟫</span><b>{pending?'Посадить':'Пустая грядка'}</b></>:<><span className="plotemoji">{ready?c.emoji+'✨':'🌱'}</span><b>{c.name}</b><small>{ready?'Готово! Нажми собрать':`Созреет через ${left} сек.`}</small></>}</button>})}</div><div className="sectionhead animalsowned"><div><h2>Мои животные</h2><p>Места и лимиты зависят от уровня.</p></div></div><div className="herd">{unlockedAnimals.map(a=><div key={a.id}>{a.emoji}<b>{farm.animals[a.id]||0}</b><small>{a.name}</small></div>)}</div><div className="tip">💡 Совет: сбор урожая даёт опыт. Повышай уровень, чтобы открывать новые культуры, животных и дополнительные грядки.</div></section>}
-  <footer>Демо-версия: прогресс хранится только в памяти браузера и сбросится после обновления страницы. Для запуска с аккаунтами подключим Supabase.</footer>
- </main>
+const crops = [
+  { id: "wheat", name: "Пшеница", level: 1, cost: 5, reward: 10, seconds: 8, emoji: "🌾" },
+  { id: "corn", name: "Кукуруза", level: 1, cost: 8, reward: 15, seconds: 12, emoji: "🌽" },
+  { id: "cotton", name: "Хлопок", level: 2, cost: 12, reward: 23, seconds: 16, emoji: "☁️" },
+  { id: "strawberry", name: "Клубника", level: 2, cost: 15, reward: 30, seconds: 18, emoji: "🍓" },
+  { id: "carrot", name: "Морковь", level: 3, cost: 18, reward: 36, seconds: 20, emoji: "🥕" },
+  { id: "potato", name: "Картофель", level: 4, cost: 22, reward: 44, seconds: 24, emoji: "🥔" },
+  { id: "sunflower", name: "Подсолнечник", level: 5, cost: 28, reward: 58, seconds: 28, emoji: "🌻" },
+  { id: "tomato", name: "Помидоры", level: 6, cost: 32, reward: 68, seconds: 30, emoji: "🍅" }
+];
+
+const animals = [
+  { id: "chicken", name: "Курица", level: 1, cost: 60, emoji: "🐔" },
+  { id: "cow", name: "Корова", level: 1, cost: 150, emoji: "🐄" },
+  { id: "sheep", name: "Овца", level: 1, cost: 110, emoji: "🐑" },
+  { id: "goat", name: "Коза", level: 1, cost: 120, emoji: "🐐" },
+  { id: "duck", name: "Утка", level: 3, cost: 180, emoji: "🦆" },
+  { id: "pig", name: "Свинья", level: 5, cost: 260, emoji: "🐖" },
+  { id: "rabbit", name: "Кролик", level: 6, cost: 220, emoji: "🐇" }
+];
+
+const initialFarm = {
+  coins: 250,
+  level: 1,
+  xp: 0,
+  selectedCrop: "wheat",
+  plots: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, crop: null, readyAt: null })),
+  animals: { chicken: 0, cow: 0, sheep: 0, goat: 0, duck: 0, pig: 0, rabbit: 0 }
+};
+
+function xpForNextLevel(level) { return level * 100; }
+function formatTime(ms) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+export default function App() {
+  const [session, setSession] = useState(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState("login");
+  const [farm, setFarm] = useState(initialFarm);
+  const [notice, setNotice] = useState("Добро пожаловать на ферму!");
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [lastSaved, setLastSaved] = useState("");
+  const [clock, setClock] = useState(Date.now());
+
+  useEffect(() => {
+    if (!supabaseConfigured) return;
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user) {
+      setFarm(initialFarm);
+      setLastSaved("");
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase
+        .from("player_farms")
+        .select("farm_state")
+        .eq("user_id", session.user.id)
+        .maybeSingle();
+      if (cancelled) return;
+      if (error) {
+        setNotice("Не удалось загрузить сохранение: " + error.message);
+      } else if (data?.farm_state) {
+        setFarm({ ...initialFarm, ...data.farm_state });
+        setNotice("Твой прогресс загружен из облака.");
+      } else {
+        setFarm(initialFarm);
+        setNotice("Это твоя новая ферма. Первый прогресс сохранится после нажатия «Сохранить».");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [session?.user?.id]);
+
+  const selectedCrop = useMemo(
+    () => crops.find(c => c.id === farm.selectedCrop) || crops[0],
+    [farm.selectedCrop]
+  );
+
+  async function authenticate(event) {
+    event.preventDefault();
+    if (!supabaseConfigured) {
+      setNotice("Сначала нужно добавить настройки Supabase в Vercel.");
+      return;
+    }
+    setBusy(true);
+    const result = authMode === "signup"
+      ? await supabase.auth.signUp({ email, password })
+      : await supabase.auth.signInWithPassword({ email, password });
+    setBusy(false);
+    if (result.error) setNotice(result.error.message);
+    else if (authMode === "signup" && !result.data.session) {
+      setNotice("Проверь почту и подтверди регистрацию, затем войди.");
+    } else setNotice(authMode === "signup" ? "Аккаунт создан!" : "Ты вошла в игру!");
+  }
+
+  async function logout() {
+    await supabase.auth.signOut();
+    setNotice("Ты вышла из аккаунта.");
+  }
+
+  async function saveFarm() {
+    if (!session?.user) {
+      setNotice("Чтобы сохранять ферму, сначала войди в аккаунт.");
+      return;
+    }
+    setSaving(true);
+    const { error } = await supabase.from("player_farms").upsert({
+      user_id: session.user.id,
+      farm_state: farm,
+      updated_at: new Date().toISOString()
+    }, { onConflict: "user_id" });
+    setSaving(false);
+    if (error) setNotice("Ошибка сохранения: " + error.message);
+    else {
+      setLastSaved(new Date().toLocaleTimeString());
+      setNotice("Прогресс сохранён в облаке.");
+    }
+  }
+
+  function addXP(amount) {
+    setFarm(current => {
+      let next = { ...current, xp: current.xp + amount };
+      while (next.xp >= xpForNextLevel(next.level)) {
+        next.xp -= xpForNextLevel(next.level);
+        next.level += 1;
+        next.plots = [...next.plots, ...Array.from({ length: 2 }, (_, i) => ({
+          id: next.plots.length + i + 1, crop: null, readyAt: null
+        }))].slice(0, 24);
+        setNotice(`Поздравляем! Новый уровень: ${next.level}. Открыты новые возможности!`);
+      }
+      return next;
+    });
+  }
+
+  function plant(plotId) {
+    const crop = crops.find(c => c.id === farm.selectedCrop);
+    if (farm.level < crop.level) return setNotice(`Эта культура откроется на ${crop.level} уровне.`);
+    const plot = farm.plots.find(p => p.id === plotId);
+    if (!plot || plot.crop) return;
+    if (farm.coins < crop.cost) return setNotice("Недостаточно монет.");
+    setFarm(current => ({
+      ...current,
+      coins: current.coins - crop.cost,
+      plots: current.plots.map(p => p.id === plotId
+        ? { ...p, crop: crop.id, readyAt: Date.now() + crop.seconds * 1000 }
+        : p)
+    }));
+    setNotice(`${crop.name}: посажено!`);
+  }
+
+  function harvest(plotId) {
+    const plot = farm.plots.find(p => p.id === plotId);
+    const crop = crops.find(c => c.id === plot?.crop);
+    if (!plot || !crop || plot.readyAt > clock) return;
+    setFarm(current => ({
+      ...current,
+      coins: current.coins + crop.reward,
+      plots: current.plots.map(p => p.id === plotId ? { ...p, crop: null, readyAt: null } : p)
+    }));
+    addXP(15);
+    setNotice(`Урожай собран! +${crop.reward} монет и 15 XP.`);
+  }
+
+  function buyAnimal(animal) {
+    if (farm.level < animal.level) return setNotice(`${animal.name} откроется на ${animal.level} уровне.`);
+    const count = farm.animals[animal.id] || 0;
+    if (count >= farm.level) return setNotice(`На уровне ${farm.level} можно иметь не более ${farm.level} животных каждого вида.`);
+    if (farm.coins < animal.cost) return setNotice("Недостаточно монет.");
+    setFarm(current => ({
+      ...current,
+      coins: current.coins - animal.cost,
+      animals: { ...current.animals, [animal.id]: (current.animals[animal.id] || 0) + 1 }
+    }));
+    addXP(10);
+    setNotice(`${animal.name} куплена! +10 XP.`);
+  }
+
+  return (
+    <main className="page">
+      <header className="top">
+        <div><p className="eyebrow">BIENVENUE À LA FERME</p><h1>🌻 Моя ферма</h1><p className="subtitle">Твоя маленькая ферма больших возможностей</p></div>
+        <div className="stats">
+          <div className="stat"><span>🪙 Монеты</span><b>{farm.coins}</b></div>
+          <div className="stat"><span>⭐ Уровень</span><b>{farm.level}</b></div>
+          <div className="stat"><span>✨ Опыт</span><b>{farm.xp}/{xpForNextLevel(farm.level)}</b></div>
+        </div>
+      </header>
+
+      <section className="notice">{notice}</section>
+
+      <section className="panel account">
+        <div>
+          <h2>☁️ Аккаунт и сохранение</h2>
+          {session?.user ? <p>Вошли как <b>{session.user.email}</b></p> : <p>Войди или зарегистрируйся, чтобы хранить ферму в облаке.</p>}
+        </div>
+        {session?.user ? (
+          <div className="account-actions">
+            <button onClick={saveFarm} disabled={saving}>{saving ? "Сохраняю…" : "Сохранить прогресс"}</button>
+            <button className="secondary" onClick={logout}>Выйти</button>
+            {lastSaved && <small>Последнее сохранение: {lastSaved}</small>}
+          </div>
+        ) : (
+          <form className="auth" onSubmit={authenticate}>
+            <div className="mode"><button type="button" className={authMode === "login" ? "active" : "secondary"} onClick={() => setAuthMode("login")}>Вход</button><button type="button" className={authMode === "signup" ? "active" : "secondary"} onClick={() => setAuthMode("signup")}>Регистрация</button></div>
+            <input type="email" placeholder="Электронная почта" value={email} onChange={e => setEmail(e.target.value)} required />
+            <input type="password" placeholder="Пароль (не менее 6 символов)" value={password} onChange={e => setPassword(e.target.value)} minLength="6" required />
+            <button disabled={busy}>{busy ? "Подожди…" : authMode === "signup" ? "Создать аккаунт" : "Войти"}</button>
+          </form>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="section-head"><div><h2>🌱 Магазин семян</h2><p>Выбери культуру, затем нажми на свободную грядку.</p></div></div>
+        <div className="catalog">
+          {crops.map(c => <button key={c.id} className={`item ${farm.selectedCrop === c.id ? "chosen" : ""} ${farm.level < c.level ? "locked" : ""}`} onClick={() => setFarm(f => ({ ...f, selectedCrop: c.id }))}>
+            <span className="emoji">{c.emoji}</span><b>{c.name}</b><small>Ур. {c.level} · 🪙 {c.cost}</small>
+          </button>)}
+        </div>
+        <p className="hint">Выбрано: <b>{selectedCrop.emoji} {selectedCrop.name}</b>. Урожай принесёт {selectedCrop.reward} монет.</p>
+        <div className="plots">
+          {farm.plots.map(p => {
+            const crop = crops.find(c => c.id === p.crop);
+            const ready = p.crop && p.readyAt <= clock;
+            return <button key={p.id} className={`plot ${crop ? "planted" : ""}`} onClick={() => crop ? harvest(p.id) : plant(p.id)}>
+              <span>{crop ? (ready ? "🧺" : crop.emoji) : "＋"}</span>
+              <b>{crop ? crop.name : `Грядка ${p.id}`}</b>
+              <small>{crop ? (ready ? "Собрать урожай" : `Растёт · ${formatTime(p.readyAt - clock)}`) : `Посадить ${selectedCrop.name}`}</small>
+            </button>;
+          })}
+        </div>
+      </section>
+
+      <section className="panel">
+        <h2>🐾 Животные</h2>
+        <p>На каждом уровне можно иметь до уровня животных каждого вида.</p>
+        <div className="catalog animal-grid">
+          {animals.map(a => <div className={`animal item ${farm.level < a.level ? "locked" : ""}`} key={a.id}>
+            <span className="emoji">{a.emoji}</span><b>{a.name}</b>
+            <small>Ур. {a.level} · 🪙 {a.cost}</small>
+            <small>У тебя: {farm.animals[a.id] || 0}/{farm.level}</small>
+            <button onClick={() => buyAnimal(a)} disabled={farm.level < a.level}>Купить</button>
+          </div>)}
+        </div>
+      </section>
+
+      <footer>Моя ферма · Демо-версия. Игровые монеты не имеют денежной стоимости.</footer>
+      {!supabaseConfigured && <div className="setup-warning">Подключение ещё не настроено: добавь переменные Supabase в настройках Vercel по инструкции README.</div>}
+    </main>
+  );
 }
